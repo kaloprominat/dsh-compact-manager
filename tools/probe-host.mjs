@@ -116,8 +116,18 @@ const ctx = {
     }
   },
   connection: {
-    requestRejection() {
-      return undefined;
+    // The route must not call this at all. DSH admits a request *before* dispatch
+    // and hands the handler the admitted Peer as its third argument, so `admit`
+    // here would be a second, redundant gate — and on a real IncomingMessage it
+    // throws (`ConnectionTrustRequest` wants `headers: Headers`, which an
+    // IncomingMessage does not have). The throw escaped the handler, the framework
+    // answered a bodyless 400, and the pane showed "HTTP 400".
+    //
+    // The stub therefore throws when called: an earlier stub returned
+    // `{ peer: {} }` for any input, which is exactly why a probe that *did* drive
+    // the handler still passed while the real route was broken.
+    admit() {
+      throw new TypeError("ctx.connection.admit must not be called by the route: the web server admits it first");
     }
   },
   llm: {
@@ -144,6 +154,33 @@ const http = routes.find((row) => row.path === "/api/dsh-compact-manager/v1");
 assert.ok(http, "the browser half's HTTP route must be registered");
 assert.equal(http.kind, "exact");
 assert.equal(typeof http.handler, "function");
+
+// Drive the handler once. Registration alone proved nothing: the route answered
+// 400 on DSH 0.3.0 because it called `connection.requestRejection`, a method that
+// release removed, and the throw was swallowed by the handler's own catch. The
+// browser then showed "Bad Request" and the footer rendered nothing at all.
+{
+  const seen = [];
+  const res = {
+    statusCode: 0,
+    headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    end(body) { seen.push({ status: this.statusCode, body }); },
+    writeHead(status) { this.statusCode = status; },
+    write(body) { seen.push({ status: this.statusCode, body }); }
+  };
+  const req = {
+    method: "GET",
+    url: "/api/dsh-compact-manager/v1?health=1",
+    headers: { host: "127.0.0.1:1234" }
+  };
+  await http.handler(req, res);
+  assert.ok(seen.length, "the health route must answer, not throw");
+  const status = seen[0].status;
+  assert.equal(status, 200, `the health route must answer 200, got ${status}: ${String(seen[0].body).slice(0, 120)}`);
+  const parsed = JSON.parse(String(seen[0].body));
+  assert.equal(typeof parsed, "object", "the health route must answer JSON");
+}
 
 assert.ok(provided.has("compactManager"), "remote service must be provided");
 assert.ok(provided.has("compactionRoutes"), "route registry must be provided");

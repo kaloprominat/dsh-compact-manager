@@ -31,6 +31,39 @@ const primitives = read(join(root, "lib/client-vendor/saviour-ui.js"))
   .replace(/^\t\tlet react_dom = require\("react-dom"\);\n/m, "\t\tconst react_dom = ReactDOM;\n")
   .replace(/^\t\tlet react_jsx_runtime = require\("react\/jsx-runtime"\);\n/m, "\t\tconst react_jsx_runtime = jsxRuntime;\n");
 
+/**
+ * Compatibility fixes for the vendored `context-elements.ts`.
+ *
+ * The vendored copy stays faithful to dsh-compact-saviour — tools/extract-vendor.mjs
+ * cuts it out by line number, so a hand edit there would be lost on the next
+ * upgrade. Patches that track a harness change therefore live here: each asserts
+ * its own match, so an upstream restyle fails the build instead of silently
+ * shipping the broken lookup.
+ */
+const VENDOR_PATCHES = [
+  {
+    // DSH 0.3.0 does not portal the context popup to `body` directly. Its
+    // `useDocumentPortal` appends a `[data-document-portal]` wrapper — a direct
+    // body child — and portals the dialog *inside* that wrapper. Scanning
+    // `body.children` therefore never sees the dialog: the wrapper carries no
+    // `role="dialog"`, `isContextPanel` rejects it, the candidate list is empty,
+    // and `contextPanel` returns undefined. The footer then has no parent to
+    // attach to and the manual compaction buttons never render, with no error
+    // anywhere. Query the dialog role through the whole body instead of its
+    // immediate children, which holds for both the direct-child layout and the
+    // wrapped one.
+    from: '[...doc.body.children].filter((element) => element instanceof HTMLElement && isContextPanel(element))',
+    to: '[...doc.body.querySelectorAll("[role=\\"dialog\\"]")].filter((element) => element instanceof HTMLElement && isContextPanel(element))'
+  }
+];
+let patchedPrimitives = primitives;
+for (const patch of VENDOR_PATCHES) {
+  if (!patchedPrimitives.includes(patch.from)) {
+    throw new Error(`vendor patch target missing (upstream changed): ${patch.from.slice(0, 80)}`);
+  }
+  patchedPrimitives = patchedPrimitives.replace(patch.from, patch.to);
+}
+
 const saviourCss = read(join(root, "lib/client-vendor/saviour.css.js"))
   .replace(/^\/\*\*[\s\S]*?\*\/\n/, "")
   .replace(/^export const saviourCss = /, "")
@@ -89,7 +122,7 @@ window.__ModuleLoader__.load({
 \t\tlet ReactDOM = require("react-dom");
 \t\tlet jsxRuntime = require("react/jsx-runtime");
 
-${nest(primitives, 2)}
+${nest(patchedPrimitives, 2)}
 
 \t\t//#region styles
 \t\tconst CSS = ${trimmedCss} + ${ledgerCss};

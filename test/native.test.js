@@ -362,16 +362,22 @@ test("a half-measured run shows no before/after yet", async () => {
 test("engines.dsh admits the prerelease builds it claims to support", async () => {
   // node-semver only lets a prerelease satisfy a range when some comparator in
   // that range sits on the same major.minor.patch tuple and carries a prerelease
-  // tag. `>=0.2.0-rc.1 <0.3.0-0` therefore excludes every 0.2.1-rc.x build —
-  // which is what users run. The market reads this exact field to decide which
-  // builds a package claims, so a range that silently drops them is worse than
-  // no range at all.
+  // tag. `>=0.2.1-rc.1 <0.3.0-0` therefore excludes every 0.2.2-rc.x and
+  // 0.2.3-alpha.x build — which is what users run. The market reads this exact
+  // field to decide which builds a package claims, so a range that silently drops
+  // them is worse than no range at all. Each minor needs its own comparator.
   const { satisfies } = await import("semver");
   const range = manifest.engines.dsh;
-  for (const version of ["0.2.0-rc.1", "0.2.0", "0.2.1-rc.3", "0.2.1", "0.2.1-rc.5"]) {
+  for (const version of [
+    "0.2.1-rc.1", "0.2.1", "0.2.1-rc.5",
+    "0.2.2-rc.1", "0.2.2",
+    "0.2.3-alpha.4", "0.2.3-rc.1",
+    // 0.3.0-rc.1 is the build this release exists to support.
+    "0.3.0-rc.1", "0.3.0", "0.3.1"
+  ]) {
     assert.ok(satisfies(version, range), `${version} must satisfy engines.dsh (${range})`);
   }
-  for (const version of ["0.1.0-rc.6", "0.3.0-0"]) {
+  for (const version of ["0.1.0-rc.6", "0.2.0-rc.1", "0.3.0-0", "0.4.0-0"]) {
     assert.ok(!satisfies(version, range), `${version} must fall outside engines.dsh`);
   }
   // The same builds the peer ranges claim, so npm and the app agree.
